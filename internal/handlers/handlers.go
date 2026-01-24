@@ -1,8 +1,8 @@
 package handlers
 
 import (
-	"bufio"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -13,57 +13,65 @@ import (
 )
 
 func Home(w http.ResponseWriter, r *http.Request) {
-	file, err := os.Open("index.html")
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		fmt.Println(err)
-
-		return
-	}
-	defer file.Close()
-
 	w.Header().Add("Content-Type", "text/html")
-	bufio.NewWriter(w).ReadFrom(file)
+
+	http.ServeFile(w, r, "./index.html")
 }
 
 func Upload(log *log.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Content-Type", "text/html")
+
 		file, fileinfo, err := r.FormFile("myFile")
-		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			fmt.Println(err)
+		if writeError(w, err) {
 
 			return
 		}
+
 		defer file.Close()
 
-		scan := bufio.NewScanner(file)
+		data, err := io.ReadAll(file)
+		if writeError(w, err) {
 
-		for scan.Scan() {
-			text := service.Transform(scan.Text())
+			return
+		}
 
-			file, err := os.CreateTemp("", fmt.Sprintf("%s.%s", time.Now().UTC().String(), filepath.Ext(fileinfo.Filename)))
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				fmt.Println(err)
+		filename := fmt.Sprintf("%s.%s", time.Now().UTC().String(), filepath.Ext(fileinfo.Filename))
 
-				return
-			}
-			defer file.Close()
+		tempFile, err := os.CreateTemp("", filename)
+		if writeError(w, err) {
 
-			data := []byte(text)
+			return
+		}
 
-			size, err := file.Write(data)
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				fmt.Println(err)
+		defer tempFile.Close()
 
-				return
-			}
+		str := service.Transform(string(data))
 
-			log.Printf("Successful write %d bytes", size)
+		data = []byte(str)
 
-			w.Write(data)
+		size, err := tempFile.Write(data)
+		if writeError(w, err) {
+
+			return
+		}
+
+		log.Printf("Successful write %d bytes", size)
+
+		if _, err := w.Write(data); writeError(w, err) {
+
+			return
 		}
 	}
+}
+
+func writeError(w http.ResponseWriter, err error) bool {
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Println(err)
+
+		return true
+	}
+
+	return false
 }
